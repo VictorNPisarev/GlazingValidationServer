@@ -271,15 +271,16 @@ public class ValidationEngine
 		var glassTypes = (await conn.QueryAsync<GlassType>("SELECT * FROM glass_types")).ToList();
 		var profiles = (await conn.QueryAsync<ValidationProfile>("SELECT * FROM validation_profiles WHERE is_active = TRUE AND is_standard = FALSE")).ToList();
 		var matrices = (await conn.QueryAsync<DeflectionMatrixRow>("SELECT * FROM deflection_matrices")).ToList();
-		var areaLimits = (await conn.QueryAsync<GlassAreaLimit>("SELECT * FROM glass_area_limits WHERE is_warranty = TRUE")).ToList();
+
 		int minSide = Math.Min(request.WidthMm, request.HeightMm);
 		int maxSide = Math.Max(request.WidthMm, request.HeightMm);
 		decimal areaM2 = Math.Round((request.WidthMm / 1000m) * (request.HeightMm / 1000m), 3);
 		decimal aspectRatio = Math.Round((decimal)maxSide / minSide, 2);
-		bool isSquare = aspectRatio <= 1.20m;
+
 		var targetProfiles = profiles
-		.Where(p => request.SupplierCodes == null || request.SupplierCodes.Contains(p.Code, StringComparer.OrdinalIgnoreCase))
-		.ToList();
+			.Where(p => request.SupplierCodes == null || request.SupplierCodes.Contains(p.Code, StringComparer.OrdinalIgnoreCase))
+			.ToList();
+
 		var response = new RecommendResponse
 		{
 			WidthMm = request.WidthMm,
@@ -288,6 +289,7 @@ public class ValidationEngine
 			AreaM2 = areaM2,
 			AspectRatio = aspectRatio
 		};
+
 		foreach (var profile in targetProfiles)
 		{
 			var profRec = new ProfileRecommendationDto
@@ -295,44 +297,87 @@ public class ValidationEngine
 				ProfileCode = profile.Code,
 				ProfileName = profile.Name
 			};
-			if (minSide < profile.MinSideAbsoluteMm ||
-			(profile.MaxWidthMm.HasValue && minSide > profile.MaxWidthMm.Value) ||
-			(profile.MaxHeightMm.HasValue && maxSide > profile.MaxHeightMm.Value) ||
-			(profile.MaxAreaM2.HasValue && areaM2 > profile.MaxAreaM2.Value))
+
+			var cell = matrices.FirstOrDefault(m =>
+				m.ProfileId == profile.Id &&
+				m.ChambersCount == request.ChambersCount &&
+				((request.WidthMm >= m.WidthMinMm && request.WidthMm <= m.WidthMaxMm && request.HeightMm >= m.HeightMinMm && request.HeightMm <= m.HeightMaxMm) ||
+				 (request.HeightMm >= m.WidthMinMm && request.HeightMm <= m.WidthMaxMm && request.WidthMm >= m.HeightMinMm && request.WidthMm <= m.HeightMaxMm)));
+
+			if (cell == null || !cell.IsAllowed)
 			{
 				profRec.GeometryStatus = "Error";
-				profRec.GeometryNote = "Габариты или площадь выходят за пределы возможностей оборудования поставщика.";
+				profRec.GeometryNote = "Габариты выходят за пределы таблицы (макс. 3000x4000 мм).";
 				response.Profiles.Add(profRec);
 				continue;
 			}
+
 			if (minSide < profile.MinSideWarrantyMm || aspectRatio > profile.MaxAspectRatioWarranty)
 			{
 				profRec.GeometryStatus = "NoWarranty";
-				profRec.GeometryNote = "Изготовление возможно только без гарантии (нарушен мин. размер или соотношение 3:1).";
+				profRec.GeometryNote = $"Соотношение сторон {aspectRatio}:1 превышает {profile.MaxAspectRatioWarranty}:1 (по ГОСТ 24866-2014 без гарантии).";
 			}
-			// Базовые требования из матрицы прогибов (если есть для профиля)
-			var matrixRow = matrices.FirstOrDefault(m =>
-			m.ProfileId == profile.Id &&
-			m.ChambersCount == request.ChambersCount &&
-			((request.WidthMm >= m.WidthMinMm && request.WidthMm <= m.WidthMaxMm && request.HeightMm >= m.HeightMinMm && request.HeightMm <= m.HeightMaxMm) ||
-			(request.HeightMm >= m.WidthMinMm && request.HeightMm <= m.WidthMaxMm && request.WidthMm >= m.HeightMinMm && request.WidthMm <= m.HeightMaxMm)));
-			decimal baseOuterReq = matrixRow?.MinOuterGlassMm ?? 4.0m;
-			decimal baseInnerReq = matrixRow?.MinInnerGlassMm ?? 4.0m;
-			int baseSpacerReq = matrixRow?.MinSpacerMm ?? 10;
-			var profAreaLimits = areaLimits
-			.Where(l => l.ProfileId == profile.Id && (l.ChambersCount == null || l.ChambersCount == request.ChambersCount))
-			.ToList();
+
 			foreach (var category in new[] { "RAW", "TEMPERED", "TRIPLEX" })
 			{
-				profRec.ByGlassCategory.Add(BuildCategoryRecommendation(
-				category, profile, glassTypes, profAreaLimits,
-				areaM2, maxSide, isSquare, request.ChambersCount,
-				baseOuterReq, baseInnerReq, baseSpacerReq));
+				var outerGlass = glassTypes
+					.Where(g => g.GlassCategory == category && !g.IsStemalit && g.EquivalentThicknessMm >= cell.MinOuterGlassMm)
+					.OrderBy(g => g.NominalThicknessMm)
+					.FirstOrDefault();
+
+				var innerGlass = glassTypes
+					.Where(g => g.GlassCategory == category && !g.IsStemalit && g.EquivalentThicknessMm >= cell.MinInnerGlassMm)
+					.OrderBy(g => g.NominalThicknessMm)
+					.FirstOrDefault();
+
+				if (outerGlass == null || innerGlass == null)
+				{
+					profRec.ByGlassCategory.Add(new CategoryRecommendationDto
+					{
+						Category = category,
+						IsPossible = false,
+						Reason = $"Нет стекла категории {category} с эквивалентной толщиной >= {cell.MinOuterGlassMm}/{cell.MinInnerGlassMm} мм."
+					});
+					continue;
+				}
+
+				decimal totalGlassNominal = outerGlass.NominalThicknessMm + innerGlass.NominalThicknessMm * request.ChambersCount;
+				decimal totalThickness = totalGlassNominal + cell.MinSpacerMm * request.ChambersCount;
+
+				string formula = request.ChambersCount == 1
+					? $"{outerGlass.Code}-{cell.MinSpacerMm}-{innerGlass.Code}"
+					: $"{outerGlass.Code}-{cell.MinSpacerMm}-{innerGlass.Code}-{cell.MinSpacerMm}-{innerGlass.Code}";
+
+				profRec.ByGlassCategory.Add(new CategoryRecommendationDto
+				{
+					Category = category,
+					IsPossible = true,
+					MinFormula = formula,
+					MinOuterGlass = outerGlass.Code,
+					MinInnerGlass = innerGlass.Code,
+					MinSpacerMm = cell.MinSpacerMm,
+					MinTotalThicknessMm = totalThickness,
+					EstimatedWeightKg = Math.Round(areaM2 * totalGlassNominal * 2.5m, 2)
+				});
 			}
+
 			response.Profiles.Add(profRec);
 		}
+
 		return response;
 	}
+
+	public Task<RecommendResponse> GetMinSpecsAsync(MinSpecsRequest request)
+	{
+		return RecommendAsync(new RecommendRequest
+		{
+			WidthMm = request.WidthMm,
+			HeightMm = request.HeightMm,
+			ChambersCount = request.ChambersCount,
+			SupplierCodes = request.SupplierCodes
+		});
+	}
+
 	private CategoryRecommendationDto BuildCategoryRecommendation(
 	string category,
 	ValidationProfile profile,
@@ -360,7 +405,9 @@ public class ValidationEngine
 			).OrderBy(l => l.GlassThicknessMm)
 			.ThenBy(l => l.MinSpacerMm ?? l.SpacerMinMm ?? 0)
 			.ToList();
+			
 			var bestLimit = validLimits.FirstOrDefault();
+			
 			if (bestLimit == null)
 			{
 				return new CategoryRecommendationDto
@@ -417,7 +464,7 @@ public class ValidationEngine
 			MinOuterGlass = outerGlass.Code,
 			MinInnerGlass = innerGlass.Code,
 			MinSpacerMm = requiredSpacer,
-			MinTotalThicknessMm = totalThickness,
+			MinTotalThicknessMm = Math.Round(totalThickness),
 			EstimatedWeightKg = Math.Round(areaM2 * totalGlassNominal * 2.5m, 2)
 		};
 	}
@@ -482,148 +529,68 @@ public class ValidationEngine
 			IsFormulaAllowed = true
 		};
 
-		// Проверка общих ограничений самой формулы (толщина пакета, термошок, стемалит)
-		if (profile.MaxTotalThicknessMm.HasValue && parsed.TotalNominalThicknessMm > profile.MaxTotalThicknessMm.Value)
+		if (profile.IsStandard)
+		{
+			dto.Note = "ГОСТ 24866-2014 не ограничивает максимальную площадь жестко (при площади > 2.5 м² требуется расчет прогиба).";
+			return dto;
+		}
+
+		if (matrices.Count == 0)
 		{
 			dto.IsFormulaAllowed = false;
-			dto.Note = $"Общая толщина пакета ({parsed.TotalNominalThicknessMm} мм) превышает максимум ({profile.MaxTotalThicknessMm} мм).";
+			dto.Note = "Для профиля не загружена матрица прогибов.";
 			return dto;
 		}
 
-		foreach (var layer in parsed.Glasses)
+		// 1. Берем скорректированную (эквивалентную) толщину для триплекса и номинальную для остальных
+		decimal outerEq = parsed.Glasses.First().GlassType.EquivalentThicknessMm;
+		int minSpacer = parsed.Spacers.Min(s => s.WidthMm); // Проверяет и 1-ю, и 2-ю рамки
+		decimal minInnerEq = parsed.Glasses.Skip(1).Min(g => g.GlassType.EquivalentThicknessMm); // Проверяет и среднее, и 3-е стекло
+
+		// 2. Двигаемся от максимальных габаритов: снизу-вверх по ширине, справа-налево по высоте
+		var validCells = matrices
+			.Where(m =>
+				m.ChambersCount == parsed.ChambersCount &&
+				m.IsAllowed &&
+				m.MinOuterGlassMm <= outerEq &&
+				m.MinSpacerMm <= minSpacer &&
+				m.MinInnerGlassMm <= minInnerEq)
+			.OrderByDescending(m => m.WidthMaxMm)
+			.ThenByDescending(m => m.HeightMaxMm)
+			.ToList();
+
+		if (validCells.Count == 0)
 		{
-			if (layer.GlassType.LightAbsorptionPct > 25 && !layer.GlassType.IsTempered)
-			{
-				dto.IsFormulaAllowed = false;
-				dto.Note = $"Стекло '{layer.GlassType.Name}' требует обязательной закалки (поглощение света > 25%).";
-				return dto;
-			}
-			if (layer.GlassType.IsStemalit && (!layer.GlassType.IsTempered || layer.GlassType.NominalThicknessMm < 4))
-			{
-				dto.IsFormulaAllowed = false;
-				dto.Note = "Стемалит должен быть закаленным и толщиной от 4 мм.";
-				return dto;
-			}
-		}
-
-		decimal maxArea = profile.MaxAreaM2 ?? 10.0m;
-		int maxHeight = profile.MaxHeightMm ?? 4000;
-		int maxWidth = profile.MaxWidthMm ?? 3000;
-		int? maxSquareSide = null;
-
-		bool allTempered = parsed.Glasses.All(g => g.GlassType.IsTempered);
-		decimal minEq = parsed.MinEquivalentGlassThicknessMm;
-
-		// 1. Если у профиля есть таблица лимитов по площади (РСК, GMAX, СОФОС, Файл 1)
-		if (areaLimits.Count > 0)
-		{
-			var bestRule = areaLimits
-				.Where(l =>
-					l.IsWarranty &&
-					(l.ChambersCount == null || l.ChambersCount == parsed.ChambersCount) &&
-					(l.SpacerMinMm == null || parsed.MinSpacerWidthMm >= l.SpacerMinMm.Value) &&
-					(l.SpacerMaxMm == null || parsed.MinSpacerWidthMm <= l.SpacerMaxMm.Value) &&
-					l.GlassThicknessMm <= minEq &&
-					(!l.RequiresTempered || allTempered) &&
-					(!l.MinSpacerMm.HasValue || parsed.MinSpacerWidthMm >= l.MinSpacerMm.Value))
-				.OrderByDescending(l => l.GlassThicknessMm)
-				.ThenByDescending(l => l.RequiresTempered)
-				.FirstOrDefault();
-
-			if (bestRule == null)
-			{
-				dto.IsFormulaAllowed = false;
-				dto.Note = $"Для стекла экв. толщиной {minEq} мм и рамки {parsed.MinSpacerWidthMm} мм нет гарантийного допуска.";
-				return dto;
-			}
-
-			maxArea = Math.Min(maxArea, bestRule.MaxAreaRectM2);
-			if (bestRule.MaxHeightRectMm.HasValue)
-				maxHeight = Math.Min(maxHeight, bestRule.MaxHeightRectMm.Value);
-			maxSquareSide = bestRule.MaxSquareSideMm;
-		}
-		// 2. Если профиль работает по матрице прогибов (например, Штандарт)
-		else if (matrices.Count > 0)
-		{
-			decimal outerEq = parsed.Glasses.First().GlassType.EquivalentThicknessMm;
-			decimal innerEq = parsed.Glasses.Skip(1).Min(g => g.GlassType.EquivalentThicknessMm);
-
-			var allowedCells = matrices
-				.Where(m =>
-					m.ChambersCount == parsed.ChambersCount &&
-					m.IsAllowed &&
-					m.MinOuterGlassMm <= outerEq &&
-					m.MinInnerGlassMm <= innerEq &&
-					m.MinSpacerMm <= parsed.MinSpacerWidthMm)
-				.ToList();
-
-			if (allowedCells.Count == 0)
-			{
-				dto.IsFormulaAllowed = false;
-				dto.Note = "Формула не проходит ни под один диапазон размеров в матрице прогибов.";
-				return dto;
-			}
-
-			int matrixMaxW = allowedCells.Max(c => Math.Min(c.WidthMaxMm, c.HeightMaxMm));
-			int matrixMaxH = allowedCells.Max(c => Math.Max(c.WidthMaxMm, c.HeightMaxMm));
-			decimal matrixMaxArea = allowedCells.Max(c => (c.WidthMaxMm / 1000m) * (c.HeightMaxMm / 1000m));
-
-			maxWidth = Math.Min(maxWidth, matrixMaxW);
-			maxHeight = Math.Min(maxHeight, matrixMaxH);
-			maxArea = Math.Min(maxArea, matrixMaxArea);
-
-			var squareCells = allowedCells.Where(c => c.WidthMaxMm == c.HeightMaxMm).ToList();
-			if (squareCells.Count > 0)
-				maxSquareSide = squareCells.Max(c => c.WidthMaxMm);
-		}
-		else if (profile.IsStandard)
-		{
-			dto.Note = "ГОСТ 24866-2014 не задает жесткой верхней границы площади (при площади > 2.5 м² требуется прочностной расчет).";
+			dto.IsFormulaAllowed = false;
+			dto.Note = "Данная формула не проходит ни под один диапазон размеров в таблице.";
 			return dto;
 		}
 
-		dto.MaxAreaWarrantyM2 = Math.Round(maxArea, 2);
+		// Ячейка с максимальной общей площадью
+		var maxAreaCell = validCells
+			.OrderByDescending(c => (long)c.WidthMaxMm * c.HeightMaxMm)
+			.First();
 
-		// Расчет 1: Максимальный квадрат (1:1)
-		int sqSide = (int)Math.Floor(Math.Sqrt((double)maxArea) * 1000);
-		sqSide = Math.Min(sqSide, Math.Min(maxWidth, maxHeight));
-		if (maxSquareSide.HasValue)
-			sqSide = Math.Min(sqSide, maxSquareSide.Value);
+		dto.MaxAreaWarrantyM2 = Math.Round((maxAreaCell.WidthMaxMm / 1000m) * (maxAreaCell.HeightMaxMm / 1000m), 2);
 
-		if (sqSide >= profile.MinSideWarrantyMm)
+		// Максимальный квадрат (WidthMax == HeightMax) при движении снизу-вверх
+		var maxSquareCell = validCells.FirstOrDefault(c => c.WidthMaxMm == c.HeightMaxMm);
+		if (maxSquareCell != null)
 		{
-			dto.MaxSquareWarranty = BuildBound(sqSide, sqSide, parsed.TotalGlassNominalThicknessMm);
+			dto.MaxSquareWarranty = BuildBound(maxSquareCell.WidthMaxMm, maxSquareCell.HeightMaxMm, parsed.TotalGlassNominalThicknessMm);
 		}
 
-		// Расчет 2: Предельное соотношение сторон с гарантией (например, 3:1)
-		dto.MaxRectWarrantyRatio = CalculateBoundForRatio(
-			profile.MaxAspectRatioWarranty,
-			maxArea,
-			profile.MinSideWarrantyMm,
-			maxWidth,
-			maxHeight,
-			parsed.TotalGlassNominalThicknessMm
-		);
+		// Максимальная высота (крайняя правая допустимая ячейка с наибольшей шириной)
+		var maxHeightCell = validCells
+			.OrderByDescending(c => c.HeightMaxMm)
+			.ThenByDescending(c => c.WidthMaxMm)
+			.First();
 
-		// Расчет 3: Предельное соотношение сторон без гарантии (например, 9:1 или 12:1)
-		if (profile.MaxAspectRatioAbsolute.HasValue && profile.MaxAspectRatioAbsolute.Value > profile.MaxAspectRatioWarranty)
-		{
-			dto.MaxRectAbsoluteRatio = CalculateBoundForRatio(
-				profile.MaxAspectRatioAbsolute.Value,
-				maxArea,
-				profile.MinSideAbsoluteMm,
-				maxWidth,
-				maxHeight,
-				parsed.TotalGlassNominalThicknessMm
-			);
-		}
+		dto.MaxRectWarrantyRatio = BuildBound(maxHeightCell.WidthMaxMm, maxHeightCell.HeightMaxMm, parsed.TotalGlassNominalThicknessMm);
 
-		// Проверка ограничения по весу (170 кг)
-		decimal weightAtMaxArea = maxArea * parsed.TotalGlassNominalThicknessMm * 2.5m;
-		if (weightAtMaxArea > profile.WeightMaxKg)
+		if (dto.MaxRectWarrantyRatio.AspectRatio > profile.MaxAspectRatioWarranty)
 		{
-			decimal safeWeightArea = Math.Round(profile.WeightMaxKg / (parsed.TotalGlassNominalThicknessMm * 2.5m), 2);
-			dto.Note = $"Внимание: при максимальной площади вес превысит {profile.WeightMaxKg} кг (лимит площади по весу: {safeWeightArea} м²).";
+			dto.Note = $"Предельный габарит ({dto.MaxRectWarrantyRatio.WidthMm}x{dto.MaxRectWarrantyRatio.HeightMm} мм) имеет соотношение сторон {dto.MaxRectWarrantyRatio.AspectRatio}:1 > {profile.MaxAspectRatioWarranty}:1 (по ГОСТ 24866-2014 требуется согласование).";
 		}
 
 		return dto;
@@ -681,71 +648,5 @@ public class ValidationEngine
 			AreaM2 = area,
 			EstimatedWeightKg = weight
 		};
-	}
-	// =========================================================================
-	// ЭНДПОИНТ 4: ТОЛЬКО МИНИМАЛЬНЫЕ ТОЛЩИНЫ СТЕКЛА, РАМКИ И ВСЕГО ПАКЕТА
-	// =========================================================================
-	public async Task<MinSpecsResponse> GetMinSpecsAsync(MinSpecsRequest request)
-	{
-		// Переиспользуем уже написанный и проверенный движок реверс-расчета
-		var rec = await RecommendAsync(new RecommendRequest
-		{
-			WidthMm = request.WidthMm,
-			HeightMm = request.HeightMm,
-			ChambersCount = request.ChambersCount,
-			SupplierCodes = request.SupplierCodes
-		});
-		await using var conn = new NpgsqlConnection(_connectionString);
-		var glassMap = (await conn.QueryAsync<GlassType>("SELECT * FROM glass_types"))
-			.ToDictionary(g => g.Code, g => g.NominalThicknessMm, StringComparer.OrdinalIgnoreCase);
-		var response = new MinSpecsResponse
-		{
-			WidthMm = rec.WidthMm,
-			HeightMm = rec.HeightMm,
-			ChambersCount = rec.ChambersCount,
-			AreaM2 = rec.AreaM2,
-			AspectRatio = rec.AspectRatio
-		};
-		foreach (var prof in rec.Profiles)
-		{
-			var profDto = new ProfileMinSpecsDto
-			{
-				ProfileCode = prof.ProfileCode,
-				ProfileName = prof.ProfileName,
-				GeometryStatus = prof.GeometryStatus,
-				GeometryNote = prof.GeometryNote
-			};
-			foreach (var cat in prof.ByGlassCategory)
-			{
-				if (!cat.IsPossible || cat.MinOuterGlass == null || cat.MinInnerGlass == null)
-				{
-					profDto.ByGlassCategory.Add(new CategoryMinSpecDto
-					{
-						Category = cat.Category,
-						IsPossible = false,
-						Reason = cat.Reason
-					});
-					continue;
-				}
-				decimal outerThickness = glassMap[cat.MinOuterGlass];
-				decimal innerThickness = glassMap[cat.MinInnerGlass];
-				int spacerThickness = cat.MinSpacerMm ?? 10;
-				// Считаем минимальную общую толщину пакета из толщин стекол и рамок
-				decimal totalPackageThickness = outerThickness
-				+ innerThickness * request.ChambersCount
-				+ spacerThickness * request.ChambersCount;
-				profDto.ByGlassCategory.Add(new CategoryMinSpecDto
-				{
-					Category = cat.Category,
-					IsPossible = true,
-					MinOuterGlassThicknessMm = outerThickness,
-					MinInnerGlassThicknessMm = innerThickness,
-					MinSpacerThicknessMm = spacerThickness,
-					MinTotalPackageThicknessMm = totalPackageThickness
-				});
-			}
-			response.Profiles.Add(profDto);
-		}
-		return response;
 	}
 }

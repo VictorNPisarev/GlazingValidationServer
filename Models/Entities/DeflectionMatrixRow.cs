@@ -2,8 +2,8 @@ namespace GlazingValidator.Api.Models.Entities;
 
 public class DeflectionMatrixRow
 {
-	public int Id { get; set; }
-	public int ProfileId { get; set; }
+	public Guid Id { get; set; }
+	public Guid ProfileId { get; set; }
 	public int ChambersCount { get; set; }
 	public int WidthMinMm { get; set; }
 	public int WidthMaxMm { get; set; }

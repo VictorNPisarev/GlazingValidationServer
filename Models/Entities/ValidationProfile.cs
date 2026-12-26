@@ -2,7 +2,7 @@ namespace GlazingValidator.Api.Models.Entities;
 
 public class ValidationProfile
 {
-	public int Id { get; set; }
+	public Guid Id { get; set; }
 	public string Code { get; set; } = string.Empty;
 	public string Name { get; set; } = string.Empty;
 	public bool IsStandard { get; set; }
@@ -22,4 +22,5 @@ public class ValidationProfile
 	public decimal WeightWarningKg { get; set; }
 	public decimal WeightMaxKg { get; set; }
 	public decimal AreaCalcRecommendM2 { get; set; }
+	public Guid? TenantId { get; set; }
 }

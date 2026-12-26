@@ -2,8 +2,8 @@ namespace GlazingValidator.Api.Models.Entities;
 
 public class ShapeConstraint
 {
-	public int Id { get; set; }
-	public int ProfileId { get; set; }
+	public Guid Id { get; set; }
+	public Guid ProfileId { get; set; }
 	public string ShapeType { get; set; } = string.Empty;
 	public bool IsAllowed { get; set; }
 	public int? MinAngleDeg { get; set; }

@@ -6,5 +6,5 @@ public class ProfileRecommendationDto
 	public string ProfileName { get; set; } = string.Empty;
 	public string GeometryStatus { get; set; } = "Ok"; // Ok, NoWarranty, Error
 	public string? GeometryNote { get; set; }
-	public List<CategoryRecommendationDto> ByGlassCategory { get; set; } = new();
+	public List<CategoryRecommendationDto> ByGlassCategory { get; set; } = [];
 }

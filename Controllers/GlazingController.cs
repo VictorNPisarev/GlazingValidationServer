@@ -32,7 +32,7 @@ public partial class GlazingController : ControllerBase
 	/// Расчет только минимальных толщин стекол (по типам), рамки и итоговой толщины пакета без формул
 	/// </summary>
 	[HttpPost("min-specs")]
-	public Task<ActionResult<MinSpecsResponse>> GetMinSpecs([FromBody] MinSpecsRequest request) => GetMinSpecsHandler(request);
+	public Task<ActionResult<RecommendResponse>> GetMinSpecs([FromBody] MinSpecsRequest request) => GetMinSpecsHandler(request);
 
 	#endregion POST
 }

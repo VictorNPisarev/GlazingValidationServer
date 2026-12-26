@@ -64,7 +64,7 @@ public partial class GlazingController
 	/// <summary>
 	/// Расчет только минимальных толщин стекол (по типам), рамки и итоговой толщины пакета без формул
 	/// </summary>
-	public async Task<ActionResult<MinSpecsResponse>> GetMinSpecsHandler(MinSpecsRequest request)
+	public async Task<ActionResult<RecommendResponse>> GetMinSpecsHandler(MinSpecsRequest request)
 	{
 		try
 		{

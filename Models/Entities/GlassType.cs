@@ -2,7 +2,7 @@ namespace GlazingValidator.Api.Models.Entities;
 
 public class GlassType
 {
-	public int Id { get; set; }
+	public Guid Id { get; set; }
 	public string Code { get; set; } = string.Empty;
 	public string Name { get; set; } = string.Empty;
 	public string GlassCategory { get; set; } = string.Empty; // RAW, TEMPERED, TRIPLEX

@@ -52,7 +52,7 @@ public static class GlazingEndpoints
 		return TypedResults.Ok(result);
 	}
 
-	private static async Task<Ok<MinSpecsResponse>> GetMinSpecsHandler(
+	private static async Task<Ok<RecommendResponse>> GetMinSpecsHandler(
 		MinSpecsRequest request,
 		ValidationEngine engine)
 	{

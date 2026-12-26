@@ -38,3 +38,4 @@ C:\develop\GlazingValidator.Api\obj\Debug\net10.0\refint\GlazingValidator.Api.dl
 C:\develop\GlazingValidator.Api\obj\Debug\net10.0\GlazingValidator.Api.pdb
 C:\develop\GlazingValidator.Api\obj\Debug\net10.0\GlazingValidator.Api.genruntimeconfig.cache
 C:\develop\GlazingValidator.Api\obj\Debug\net10.0\ref\GlazingValidator.Api.dll
+C:\DEVelop\GlazingValidator.Api\obj\Debug\net10.0\GlazingValidator.Api.sourcelink.json

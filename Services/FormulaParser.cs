@@ -59,9 +59,13 @@ public class FormulaParser
 		// 3. Популярные алиасы триплекса (33.1 -> 3.1.3, 44.1 -> 4.1.4, 44.2 -> 4.2.4, 66.2 -> 6.2.6)
 		var triplexMap = new Dictionary<string, string>
 		{
+			["331"] = "3.1.3",
 			["33.1"] = "3.1.3",
+			["441"] = "4.1.4",
 			["44.1"] = "4.1.4",
+			["442"] = "4.2.4",
 			["44.2"] = "4.2.4",
+			["662"] = "6.2.6",
 			["66.2"] = "6.2.6"
 		};
 		if (triplexMap.TryGetValue(norm, out var mappedTriplex) && glassDict.TryGetValue(mappedTriplex, out var triplex))

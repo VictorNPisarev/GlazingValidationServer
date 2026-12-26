@@ -27,4 +27,7 @@ app.UseSwaggerUI();
 // Подключаем группу эндпоинтов
 app.MapGlazingEndpoints();
 
+var connString = builder.Configuration.GetConnectionString("DefaultConnection")!;
+await MatrixSeeder.SeedAsync(connString);
+
 app.Run();

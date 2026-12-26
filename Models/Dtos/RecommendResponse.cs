@@ -7,5 +7,5 @@ public class RecommendResponse
 	public int ChambersCount { get; set; }
 	public decimal AreaM2 { get; set; }
 	public decimal AspectRatio { get; set; }
-	public List<ProfileRecommendationDto> Profiles { get; set; } = new();
+	public List<ProfileRecommendationDto> Profiles { get; set; } = [];
 }
