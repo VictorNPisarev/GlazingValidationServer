@@ -7,6 +7,7 @@ public class CategoryRecommendationDto
 	public string? Reason { get; set; }
 	public string? MinFormula { get; set; }
 	public string? MinOuterGlass { get; set; }
+	public string? MinMiddleGlass { get; set; }
 	public string? MinInnerGlass { get; set; }
 	public int? MinSpacerMm { get; set; }
 	public decimal? MinTotalThicknessMm { get; set; }

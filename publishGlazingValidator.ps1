@@ -4,7 +4,7 @@ param
     [string]$Environment = "Development"
 )
 
-$projectPath = Join-Path $PSScriptRoot "GlazingValidator.Api.csproj"
+$projectPath = Join-Path $PSScriptRoot "GlazingValidator.Api"
 $publishPath = Join-Path $PSScriptRoot "publish\GlazingValidator"
 
 $iisPath = if ($Environment -eq "Production")

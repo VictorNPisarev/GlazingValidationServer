@@ -698,11 +698,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\develop\\GlazingValidator.Api\\GlazingValidator.Api.csproj",
+      "projectUniqueName": "C:\\DEVelop\\GlazingValidator.Api\\GlazingValidator.Api.csproj",
       "projectName": "GlazingValidator.Api",
-      "projectPath": "C:\\develop\\GlazingValidator.Api\\GlazingValidator.Api.csproj",
+      "projectPath": "C:\\DEVelop\\GlazingValidator.Api\\GlazingValidator.Api.csproj",
       "packagesPath": "C:\\Users\\Максим\\.nuget\\packages\\",
-      "outputPath": "C:\\develop\\GlazingValidator.Api\\obj\\",
+      "outputPath": "C:\\DEVelop\\GlazingValidator.Api\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
         "C:\\Users\\Максим\\AppData\\Roaming\\NuGet\\NuGet.Config"

@@ -3,6 +3,7 @@ using GlazingValidator.Api.Models.Dto;
 using GlazingValidator.Api.Models.Entities;
 using GlazingValidator.Api.Models.Parser;
 using Npgsql;
+using GlazingValidator.Api.Helpers;
 
 namespace GlazingValidator.Api.Services;
 
@@ -10,14 +11,18 @@ public class ValidationEngine
 {
 	private readonly string _connectionString;
 	private readonly FormulaParser _parser;
+	private readonly GlassFormattingHelper _formatting;
 
-	public ValidationEngine(IConfiguration configuration, FormulaParser parser)
+	public ValidationEngine(
+		IConfiguration configuration,
+		FormulaParser parser,
+		Microsoft.Extensions.Options.IOptions<GlassFormattingHelper> formattingOptions)
 	{
 		_connectionString = configuration.GetConnectionString("DefaultConnection")
 			?? throw new InvalidOperationException("Не задана строка подключения DefaultConnection.");
 		_parser = parser;
+		_formatting = formattingOptions.Value;
 	}
-
 	public async Task<ValidateResponse> ValidateAsync(ValidateRequest request)
 	{
 		if (request.WidthMm <= 0 || request.HeightMm <= 0)
@@ -163,17 +168,25 @@ public class ValidationEngine
 			}
 			else
 			{
-				decimal outerEq = parsed.Glasses.First().GlassType.EquivalentThicknessMm;
-				decimal innerEq = parsed.Glasses.Skip(1).Min(g => g.GlassType.EquivalentThicknessMm);
+				decimal outerEq = parsed.Glasses[0].GlassType.EquivalentThicknessMm;
+				decimal roomEq = parsed.Glasses[^1].GlassType.EquivalentThicknessMm;
 
 				if (outerEq < matrixRow.MinOuterGlassMm)
-					AddMsg(result, "OUTER_GLASS_THIN", "Warning", $"Наружное стекло (экв. {outerEq} мм) тоньше рекомендуемого по матрице прогибов ({matrixRow.MinOuterGlassMm} мм).");
+					AddMsg(result, "OUTER_GLASS_THIN", "Warning", $"Наружное стекло (экв. {outerEq} мм) тоньше рекомендуемого ({matrixRow.MinOuterGlassMm} мм).");
 
-				if (innerEq < matrixRow.MinInnerGlassMm)
-					AddMsg(result, "INNER_GLASS_THIN", "Warning", $"Внутреннее/среднее стекло (экв. {innerEq} мм) тоньше рекомендуемого ({matrixRow.MinInnerGlassMm} мм).");
+				if (roomEq < matrixRow.MinInnerGlassMm)
+					AddMsg(result, "INNER_GLASS_THIN", "Warning", $"Внутреннее стекло (экв. {roomEq} мм) тоньше рекомендуемого ({matrixRow.MinInnerGlassMm} мм).");
+
+				if (parsed.ChambersCount == 2)
+				{
+					decimal middleEq = parsed.Glasses[1].GlassType.EquivalentThicknessMm;
+					decimal minMiddleReq = Math.Max(4.0m, matrixRow.MinInnerGlassMm - 2.0m);
+					if (middleEq < minMiddleReq)
+						AddMsg(result, "MIDDLE_GLASS_THIN", "Warning", $"Среднее стекло (экв. {middleEq} мм) тоньше допустимого ({minMiddleReq} мм).");
+				}
 
 				if (parsed.MinSpacerWidthMm < matrixRow.MinSpacerMm)
-					AddMsg(result, "SPACER_TOO_NARROW", "Warning", $"Минимальная рамка {parsed.MinSpacerWidthMm} мм меньше рекомендуемой для этих габаритов ({matrixRow.MinSpacerMm} мм).");
+					AddMsg(result, "SPACER_TOO_NARROW", "Warning", $"Минимальная рамка {parsed.MinSpacerWidthMm} мм меньше рекомендуемой ({matrixRow.MinSpacerMm} мм).");
 			}
 		}
 
@@ -290,6 +303,12 @@ public class ValidationEngine
 			AspectRatio = aspectRatio
 		};
 
+		// Список стандартных сырых стекол для средней и внутренней позиций
+		var rawGlasses = glassTypes
+			.Where(g => g.GlassCategory == "RAW" && !g.IsStemalit && !g.IsEnergySaving)
+			.OrderBy(g => g.NominalThicknessMm)
+			.ToList();
+
 		foreach (var profile in targetProfiles)
 		{
 			var profRec = new ProfileRecommendationDto
@@ -318,43 +337,55 @@ public class ValidationEngine
 				profRec.GeometryNote = $"Соотношение сторон {aspectRatio}:1 превышает {profile.MaxAspectRatioWarranty}:1 (по ГОСТ 24866-2014 без гарантии).";
 			}
 
+			// Внутреннее стекло всегда берем сырое по требованию ячейки
+			var innerGlass = rawGlasses.FirstOrDefault(g => g.EquivalentThicknessMm >= cell.MinInnerGlassMm);
+
+			// Среднее стекло (для СПД) на шаг тоньше (-2 мм), но не тоньше 4 мм, и тоже сырое
+			decimal middleReqThickness = Math.Max(4.0m, cell.MinInnerGlassMm - 2.0m);
+			var middleGlass = request.ChambersCount == 2
+				? rawGlasses.FirstOrDefault(g => g.EquivalentThicknessMm >= middleReqThickness)
+				: null;
+
 			foreach (var category in new[] { "RAW", "TEMPERED", "TRIPLEX" })
 			{
 				var outerGlass = glassTypes
-					.Where(g => g.GlassCategory == category && !g.IsStemalit && g.EquivalentThicknessMm >= cell.MinOuterGlassMm)
+					.Where(g => g.GlassCategory == category && !g.IsStemalit && !g.IsEnergySaving && g.EquivalentThicknessMm >= cell.MinOuterGlassMm)
 					.OrderBy(g => g.NominalThicknessMm)
 					.FirstOrDefault();
 
-				var innerGlass = glassTypes
-					.Where(g => g.GlassCategory == category && !g.IsStemalit && g.EquivalentThicknessMm >= cell.MinInnerGlassMm)
-					.OrderBy(g => g.NominalThicknessMm)
-					.FirstOrDefault();
-
-				if (outerGlass == null || innerGlass == null)
+				if (outerGlass == null || innerGlass == null || (request.ChambersCount == 2 && middleGlass == null))
 				{
 					profRec.ByGlassCategory.Add(new CategoryRecommendationDto
 					{
 						Category = category,
 						IsPossible = false,
-						Reason = $"Нет стекла категории {category} с эквивалентной толщиной >= {cell.MinOuterGlassMm}/{cell.MinInnerGlassMm} мм."
+						Reason = $"В справочнике нет подходящих стекол для требований {cell.MinOuterGlassMm}/{cell.MinInnerGlassMm} мм."
 					});
 					continue;
 				}
 
-				decimal totalGlassNominal = outerGlass.NominalThicknessMm + innerGlass.NominalThicknessMm * request.ChambersCount;
+				string outerCode = _formatting.Format(outerGlass);
+				string innerCode = _formatting.Format(innerGlass);
+				string? middleCode = middleGlass != null ? _formatting.Format(middleGlass) : null;
+
+				decimal totalGlassNominal = request.ChambersCount == 1
+					? outerGlass.NominalThicknessMm + innerGlass.NominalThicknessMm
+					: outerGlass.NominalThicknessMm + middleGlass!.NominalThicknessMm + innerGlass.NominalThicknessMm;
+
 				decimal totalThickness = totalGlassNominal + cell.MinSpacerMm * request.ChambersCount;
 
 				string formula = request.ChambersCount == 1
-					? $"{outerGlass.Code}-{cell.MinSpacerMm}-{innerGlass.Code}"
-					: $"{outerGlass.Code}-{cell.MinSpacerMm}-{innerGlass.Code}-{cell.MinSpacerMm}-{innerGlass.Code}";
+					? $"{outerCode}-{cell.MinSpacerMm}-{innerCode}"
+					: $"{outerCode}-{cell.MinSpacerMm}-{middleCode}-{cell.MinSpacerMm}-{innerCode}";
 
 				profRec.ByGlassCategory.Add(new CategoryRecommendationDto
 				{
 					Category = category,
 					IsPossible = true,
 					MinFormula = formula,
-					MinOuterGlass = outerGlass.Code,
-					MinInnerGlass = innerGlass.Code,
+					MinOuterGlass = outerCode,
+					MinMiddleGlass = middleCode,
+					MinInnerGlass = innerCode,
 					MinSpacerMm = cell.MinSpacerMm,
 					MinTotalThicknessMm = totalThickness,
 					EstimatedWeightKg = Math.Round(areaM2 * totalGlassNominal * 2.5m, 2)
@@ -543,18 +574,19 @@ public class ValidationEngine
 		}
 
 		// 1. Берем скорректированную (эквивалентную) толщину для триплекса и номинальную для остальных
-		decimal outerEq = parsed.Glasses.First().GlassType.EquivalentThicknessMm;
-		int minSpacer = parsed.Spacers.Min(s => s.WidthMm); // Проверяет и 1-ю, и 2-ю рамки
-		decimal minInnerEq = parsed.Glasses.Skip(1).Min(g => g.GlassType.EquivalentThicknessMm); // Проверяет и среднее, и 3-е стекло
+		decimal outerEq = parsed.Glasses[0].GlassType.EquivalentThicknessMm;
+		decimal roomEq = parsed.Glasses[^1].GlassType.EquivalentThicknessMm;
+		decimal? middleEq = parsed.ChambersCount == 2 ? parsed.Glasses[1].GlassType.EquivalentThicknessMm : null;
+		int minSpacer = parsed.Spacers.Min(s => s.WidthMm);
 
-		// 2. Двигаемся от максимальных габаритов: снизу-вверх по ширине, справа-налево по высоте
 		var validCells = matrices
 			.Where(m =>
 				m.ChambersCount == parsed.ChambersCount &&
 				m.IsAllowed &&
 				m.MinOuterGlassMm <= outerEq &&
 				m.MinSpacerMm <= minSpacer &&
-				m.MinInnerGlassMm <= minInnerEq)
+				m.MinInnerGlassMm <= roomEq &&
+				(!middleEq.HasValue || Math.Max(4.0m, m.MinInnerGlassMm - 2.0m) <= middleEq.Value))
 			.OrderByDescending(m => m.WidthMaxMm)
 			.ThenByDescending(m => m.HeightMaxMm)
 			.ToList();

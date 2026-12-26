@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("GlazingValidator.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0d045aba81a633b4b2fb97ce9fe703caa5996c80")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6df337a52938dad7b17bc8e6a54c066325bb8a1f")]
 [assembly: System.Reflection.AssemblyProductAttribute("GlazingValidator.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("GlazingValidator.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
